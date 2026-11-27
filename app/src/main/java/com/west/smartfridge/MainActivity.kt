@@ -3,14 +3,20 @@ package com.west.smartfridge
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +26,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -27,9 +35,15 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.west.smartfridge.ui.theme.SmartFridgeTheme
@@ -49,15 +63,56 @@ class MainActivity : ComponentActivity() {
         setContent {
             var isDarkMode by remember { mutableStateOf(false) }
             SmartFridgeTheme(darkTheme = isDarkMode) {
-                MainScreen(isDarkMode = isDarkMode, onDarkModeChange = { isDarkMode = it })
+                var showWelcome by remember { mutableStateOf(true) }
+
+                if (showWelcome) {
+                    AnimatedWelcomeScreen(onFinish = { showWelcome = false })
+                } else {
+                    @OptIn(ExperimentalSharedTransitionApi::class)
+                    SharedTransitionLayout {
+                        val navController = rememberNavController()
+                        NavHost(
+                            navController = navController,
+                            startDestination = "main"
+                        ) {
+                            composable("main") {
+                                MainScreen(
+                                    isDarkMode = isDarkMode,
+                                    onDarkModeChange = { isDarkMode = it },
+                                    navController = navController,
+                                    animatedVisibilityScope = this,
+                                    sharedTransitionScope = this@SharedTransitionLayout
+                                )
+                            }
+                            composable("recipe_detail/{recipeName}") { backStackEntry ->
+                                val recipeName = backStackEntry.arguments?.getString("recipeName") ?: ""
+                                val allRecipes = RecipeRecommender.allRecipes
+                                val recipe = allRecipes.firstOrNull { it.name == recipeName } ?: allRecipes.first()
+
+                                RecipeDetailScreen(
+                                    recipe = recipe,
+                                    animatedVisibilityScope = this,
+                                    sharedTransitionScope = this@SharedTransitionLayout,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
-fun MainScreen(isDarkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
+fun MainScreen(
+    isDarkMode: Boolean,
+    onDarkModeChange: (Boolean) -> Unit,
+    navController: NavHostController,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    sharedTransitionScope: SharedTransitionScope
+) {
     val context = LocalContext.current
     val dbHelper = remember { IngredientDbHelper(context) }
     val coroutineScope = rememberCoroutineScope()
@@ -71,7 +126,6 @@ fun MainScreen(isDarkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
     var showAddScreen by remember { mutableStateOf(false) }
     var refreshTrigger by remember { mutableStateOf(0) }
     var selectedIngredient by remember { mutableStateOf<Ingredient?>(null) }
-    var selectedRecipe by remember { mutableStateOf<Recipe?>(null) }
     var showHistoryScreen by remember { mutableStateOf(false) }
     var weatherInfo by remember { mutableStateOf("正在获取...") }
 
@@ -80,6 +134,16 @@ fun MainScreen(isDarkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
         isLoading = true
         kotlinx.coroutines.delay(500)
         isLoading = false
+
+        // ================== 【新增】自动通知小组件刷新 ==================
+        val appWidgetManager = android.appwidget.AppWidgetManager.getInstance(context)
+        val ids = appWidgetManager.getAppWidgetIds(
+            android.content.ComponentName(context, NewFridgeWidgetProvider::class.java)
+        )
+        for (id in ids) {
+            NewFridgeWidgetProvider.updateAppWidget(context, appWidgetManager, id)
+        }
+        // ================================================================
     }
 
     LaunchedEffect(Unit) {
@@ -105,8 +169,6 @@ fun MainScreen(isDarkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
             onDelay = { val newDate = selectedIngredient!!.expirationDate + 24 * 60 * 60 * 1000L; dbHelper.updateIngredientExpiration(selectedIngredient!!.id, newDate); selectedIngredient = null; refreshTrigger++ },
             onBack = { selectedIngredient = null }
         )
-    } else if (selectedRecipe != null) {
-        RecipeDetailScreen(recipe = selectedRecipe!!, onBack = { selectedRecipe = null })
     } else if (showAddScreen) {
         AddIngredientScreen(
             onSave = { ingredient ->
@@ -163,7 +225,14 @@ fun MainScreen(isDarkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
                     when (selectedTab) {
                         BottomNavItem.Home -> HomePage(ingredientList, weatherInfo, bgColor, cardColor, textDark, textGray, onViewInventory = { selectedTab = BottomNavItem.Inventory }, onItemClick = { selectedIngredient = it })
                         BottomNavItem.Inventory -> InventoryPage(ingredientList, bgColor, cardColor, textDark, textGray, onItemClick = { selectedIngredient = it })
-                        BottomNavItem.Recipes -> RecipesPage(ingredientList, bgColor, cardColor, textDark, textGray, onRecipeClick = { selectedRecipe = it })
+                        BottomNavItem.Recipes -> RecipesPage(
+                            ingredientList, bgColor, cardColor, textDark, textGray,
+                            onRecipeClick = { recipe ->
+                                navController.navigate("recipe_detail/${recipe.name}")
+                            },
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            sharedTransitionScope = sharedTransitionScope
+                        )
                         BottomNavItem.Profile -> ProfilePage(dbHelper, isDarkMode, onDarkModeChange, bgColor, cardColor, textDark, textGray, onViewHistory = { showHistoryScreen = true })
                         else -> {}
                     }
@@ -174,7 +243,7 @@ fun MainScreen(isDarkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
 }
 
 // =========================================================================
-// 页面 1：首页看板
+// 页面 1：首页看板（含数据可视化，保持不变）
 // =========================================================================
 @Composable
 fun HomePage(ingredientList: List<Ingredient>, weatherInfo: String, bgColor: Color, cardColor: Color, textDark: Color, textGray: Color, onViewInventory: () -> Unit, onItemClick: (Ingredient) -> Unit) {
@@ -182,6 +251,9 @@ fun HomePage(ingredientList: List<Ingredient>, weatherInfo: String, bgColor: Col
     val threeDaysLater = now + 3 * 24 * 60 * 60 * 1000L
     val expiringSoon = ingredientList.filter { it.expirationDate in now..threeDaysLater }
     val topIngredients = ingredientList.groupBy { it.name }.map { (name, items) -> Triple(name, items.size, items.first().imageUrl) }.sortedByDescending { it.second }.take(3)
+
+    val categoryData = ingredientList.groupBy { it.category }.mapValues { it.value.size }.toList().sortedByDescending { it.second }
+    val categoryColors = listOf(Color(0xFF4A90E2), Color(0xFF5BB974), Color(0xFFF57C00), Color(0xFFE53935), Color(0xFF9C27B0), Color(0xFF00BCD4))
 
     LazyColumn(modifier = Modifier.fillMaxSize().background(bgColor), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
@@ -232,6 +304,34 @@ fun HomePage(ingredientList: List<Ingredient>, weatherInfo: String, bgColor: Col
         }
         item {
             Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
+                Text("食材分类占比", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textDark)
+                Spacer(modifier = Modifier.height(12.dp))
+                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = cardColor), elevation = CardDefaults.cardElevation(0.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.size(110.dp), contentAlignment = Alignment.Center) {
+                            DonutChart(data = categoryData, colors = categoryColors, modifier = Modifier.fillMaxSize())
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("${ingredientList.size}", fontSize = 24.sp, fontWeight = FontWeight.Black, color = textDark)
+                                Text("总件数", fontSize = 10.sp, color = textGray)
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(24.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            categoryData.forEachIndexed { index, pair ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(modifier = Modifier.size(10.dp).background(categoryColors[index % categoryColors.size], RoundedCornerShape(50)))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(pair.first, fontSize = 13.sp, color = textDark, modifier = Modifier.weight(1f))
+                                    Text("${pair.second}件", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textGray)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
                 Text("常买食材 TOP 3", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textDark)
                 Spacer(modifier = Modifier.height(12.dp))
                 Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = cardColor), elevation = CardDefaults.cardElevation(0.dp)) {
@@ -259,6 +359,24 @@ fun HomePage(ingredientList: List<Ingredient>, weatherInfo: String, bgColor: Col
             }
         }
         item {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))
+            ) {
+                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("🤖", fontSize = 24.sp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        "管家提示：您的冰箱有 ${ingredientList.size} 种食材，其中 ${expiringSoon.size} 种即将过期，建议优先食用哦！",
+                        fontSize = 13.sp,
+                        color = Color(0xFF2E7D32),
+                        lineHeight = 18.sp
+                    )
+                }
+            }
+        }
+        item {
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("即将过期", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textDark)
                 Text("查看全部", fontSize = 12.sp, color = Color(0xFF4A90E2), modifier = Modifier.clickable { onViewInventory() })
@@ -271,6 +389,29 @@ fun HomePage(ingredientList: List<Ingredient>, weatherInfo: String, bgColor: Col
                 Column(modifier = Modifier.weight(1f)) { Text(ingredient.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textDark); Text("数量：${ingredient.quantity}", fontSize = 12.sp, color = textGray) }
                 Surface(color = Color(0xFFFFEBEE), shape = RoundedCornerShape(8.dp)) { Text("即将过期", color = Color(0xFFE53935), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) }
             }
+        }
+    }
+}
+
+@Composable
+fun DonutChart(data: List<Pair<String, Int>>, colors: List<Color>, modifier: Modifier = Modifier) {
+    val total = data.sumOf { it.second }.toFloat()
+    if (total == 0f) return
+
+    Canvas(modifier = modifier) {
+        var startAngle = -90f
+        val strokeWidth = 20.dp.toPx()
+        val radius = (size.minDimension - strokeWidth) / 2f
+
+        data.forEachIndexed { index, pair ->
+            val sweepAngle = (pair.second / total) * 360f
+            val color = colors[index % colors.size]
+            drawArc(
+                color = color, startAngle = startAngle, sweepAngle = sweepAngle - 4f,
+                useCenter = false, style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                topLeft = center - Offset(radius, radius), size = Size(radius * 2, radius * 2)
+            )
+            startAngle += sweepAngle
         }
     }
 }
@@ -346,87 +487,116 @@ fun InventoryPage(ingredientList: List<Ingredient>, bgColor: Color, cardColor: C
 }
 
 // =========================================================================
-// 页面 3：菜谱推荐（双维度筛选 + 缺料推荐）
+// 页面 3：菜谱推荐（瀑布流 + 沉浸式大图）
 // =========================================================================
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
-fun RecipesPage(ingredientList: List<Ingredient>, bgColor: Color, cardColor: Color, textDark: Color, textGray: Color, onRecipeClick: (Recipe) -> Unit) {
+fun RecipesPage(
+    ingredientList: List<Ingredient>,
+    bgColor: Color,
+    cardColor: Color,
+    textDark: Color,
+    textGray: Color,
+    onRecipeClick: (Recipe) -> Unit,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    sharedTransitionScope: SharedTransitionScope
+) {
     val allRecommended = RecipeRecommender.recommendRecipes(ingredientList)
 
-    // 状态：当前的匹配度筛选 和 食材分类筛选
     var selectedMatchType by remember { mutableStateOf("全部") }
     var selectedFoodType by remember { mutableStateOf("全部") }
 
-    // 过滤逻辑
     val filteredRecipes = allRecommended.filter { (recipe, score) ->
-        // 1. 匹配度过滤（包含缺料）
         val matchCondition = when (selectedMatchType) {
             "极配" -> score >= 80
             "推荐" -> score in 50..79
             "缺料" -> score in 1..49
             else -> true
         }
-
-        // 2. 食材类别过滤
         val foodCondition = when (selectedFoodType) {
             "肉食" -> recipe.name.contains("肉") || recipe.name.contains("排骨") || recipe.name.contains("鸡") || recipe.name.contains("鱼") || recipe.name.contains("虾")
             "素食" -> !recipe.name.contains("肉") && !recipe.name.contains("排骨") && !recipe.name.contains("鸡") && !recipe.name.contains("鱼") && !recipe.name.contains("虾")
             "汤羹" -> recipe.name.contains("汤") || recipe.name.contains("羹") || recipe.name.contains("粥")
             else -> true
         }
-
         matchCondition && foodCondition
     }
 
     Column(modifier = Modifier.fillMaxSize().background(bgColor)) {
-        // 头部标题
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp)) {
-            Surface(color = Color(0xFFE3F2FD), shape = RoundedCornerShape(8.dp), modifier = Modifier.padding(bottom = 12.dp)) {
-                Text("✨ 今日智能推荐", color = Color(0xFF1565C0), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+        Column(modifier = Modifier.fillMaxWidth().padding(top = 24.dp)) {
+            Row(
+                modifier = Modifier.padding(horizontal = 24.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(color = Color(0xFFE3F2FD), shape = RoundedCornerShape(8.dp)) {
+                    Text("✨ 今日智能推荐", color = Color(0xFF1565C0), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("为你精选的", fontSize = 24.sp, fontWeight = FontWeight.Black, color = textDark)
+                    Text("菜谱", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Color(0xFF1565C0))
+                }
             }
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text("为你精选的", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, color = textDark)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("菜谱", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, color = Color(0xFF1565C0))
-            }
-        }
 
-        // ================= 筛选栏 =================
-        Column(modifier = Modifier.padding(horizontal = 24.dp)) {
-            // 第一排：匹配度筛选
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("全部", "极配", "推荐", "缺料").forEach { type ->
-                    val isSelected = selectedMatchType == type
-                    Surface(
-                        color = if (isSelected) Color(0xFF4A90E2) else cardColor,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.clickable { selectedMatchType = type }
-                    ) {
-                        Text(type, color = if (isSelected) Color.White else textGray, fontSize = 13.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            Spacer(modifier = Modifier.height(20.dp))
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("全部", "极配", "推荐", "缺料").forEach { type ->
+                            val isSelected = selectedMatchType == type
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { selectedMatchType = type },
+                                label = { Text(type, fontSize = 13.sp, fontWeight = if(isSelected) FontWeight.Bold else FontWeight.Medium) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Color(0xFF4A90E2),
+                                    selectedLabelColor = Color.White,
+                                    containerColor = cardColor,
+                                    labelColor = textGray
+                                ),
+                                border = null,
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // 第二排：食材类别筛选
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("全部", "肉食", "素食", "汤羹").forEach { type ->
-                    val isSelected = selectedFoodType == type
-                    Surface(
-                        color = if (isSelected) Color(0xFF5BB974) else cardColor,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.clickable { selectedFoodType = type }
-                    ) {
-                        Text(type, color = if (isSelected) Color.White else textGray, fontSize = 13.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("全部", "肉食", "素食", "汤羹").forEach { type ->
+                            val isSelected = selectedFoodType == type
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { selectedFoodType = type },
+                                label = { Text(type, fontSize = 13.sp, fontWeight = if(isSelected) FontWeight.Bold else FontWeight.Medium) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Color(0xFF5BB974),
+                                    selectedLabelColor = Color.White,
+                                    containerColor = cardColor,
+                                    labelColor = textGray
+                                ),
+                                border = null,
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        // ================= 列表区 =================
         if (filteredRecipes.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -436,49 +606,143 @@ fun RecipesPage(ingredientList: List<Ingredient>, bgColor: Color, cardColor: Col
                 }
             }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                items(filteredRecipes) { (recipe, score) ->
-                    val scoreColor = when {
-                        score >= 80 -> Color(0xFF43A047)
-                        score >= 50 -> Color(0xFF4A90E2)
-                        else -> Color(0xFFF57C00)
-                    }
+            LazyVerticalStaggeredGrid(
+                columns = StaggeredGridCells.Fixed(2),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalItemSpacing = 12.dp
+            ) {
+                items(filteredRecipes.size) { index ->
+                    val (recipe, score) = filteredRecipes[index]
+                    val height = if (index % 3 == 0) 220.dp else if (index % 3 == 1) 180.dp else 200.dp
 
-                    Card(modifier = Modifier.fillMaxWidth().clickable { onRecipeClick(recipe) }, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = cardColor), elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(modifier = Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-                                CircularProgress(progress = score / 100f, color = scoreColor)
-                                Text("$score%", fontSize = 14.sp, fontWeight = FontWeight.Black, color = scoreColor)
-                            }
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val emoji = when {
-                                        recipe.name.contains("鸡蛋") || recipe.name.contains("蛋") -> "🥚"
-                                        recipe.name.contains("肉") || recipe.name.contains("排骨") -> "🥩"
-                                        recipe.name.contains("汤") || recipe.name.contains("羹") -> "🥣"
-                                        recipe.name.contains("鱼") -> "🐟"
-                                        recipe.name.contains("虾") -> "🦐"
-                                        recipe.name.contains("菜") -> "🥬"
-                                        else -> "🍽️"
-                                    }
-                                    Text(emoji, fontSize = 20.sp)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(recipe.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textDark)
-                                }
-                                Spacer(modifier = Modifier.height(12.dp))
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    recipe.requiredIngredients.forEach { ing ->
-                                        Surface(color = bgColor, shape = RoundedCornerShape(6.dp)) {
-                                            Text(ing, fontSize = 12.sp, color = textGray, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    RecipeCard(
+                        recipe, score, cardColor, textDark, textGray, height,
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        sharedTransitionScope = sharedTransitionScope,
+                        onClick = { onRecipeClick(recipe) }
+                    )
                 }
-                item { Spacer(modifier = Modifier.height(20.dp)) }
+                item {
+                    Spacer(modifier = Modifier.height(40.dp))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun RecipeCard(
+    recipe: Recipe,
+    score: Int,
+    cardColor: Color,
+    textDark: Color,
+    textGray: Color,
+    height: Dp,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    sharedTransitionScope: SharedTransitionScope,
+    onClick: () -> Unit
+) {
+    val badgeColor = when {
+        score >= 80 -> Color(0xFF43A047)
+        score >= 50 -> Color(0xFF4A90E2)
+        else -> Color(0xFFF57C00)
+    }
+    val badgeText = when {
+        score >= 80 -> "极配 $score%"
+        score >= 50 -> "推荐 $score%"
+        else -> "缺料 $score%"
+    }
+
+    val recipeImageRes = when {
+        recipe.name.contains("西红柿炒鸡蛋") -> R.drawable.xihongshichaojidan
+        recipe.name.contains("青椒肉丝") -> R.drawable.qingjiaorousi
+        recipe.name.contains("紫菜蛋花汤") -> R.drawable.zicaiodanhuatang
+        recipe.name.contains("牛奶炖蛋") -> R.drawable.niunaidundan
+        recipe.name.contains("蒜蓉炒青菜") -> R.drawable.suanrongchaocai
+        recipe.name.contains("土豆炖牛肉") -> R.drawable.tudoudunniurou
+        recipe.name.contains("鸡蛋羹") -> R.drawable.jidangeng
+        recipe.name.contains("洋葱炒肉") -> R.drawable.yangcongchaorou
+        recipe.name.contains("黄瓜炒鸡蛋") -> R.drawable.huangguachaojidan
+        recipe.name.contains("酸辣土豆丝") -> R.drawable.suanlatudousi
+        recipe.name.contains("红烧茄子") -> R.drawable.hongshaoqiezi
+        recipe.name.contains("上汤菠菜") -> R.drawable.shangtangbocai
+        recipe.name.contains("白灼虾") -> R.drawable.baizhuoxia
+        recipe.name.contains("红烧排骨") -> R.drawable.hongshaopaigu
+        recipe.name.contains("清蒸鱼") -> R.drawable.qingzhengyu
+        recipe.name.contains("香菇炖鸡") -> R.drawable.xianggudunji
+        recipe.name.contains("西兰花炒虾仁") -> R.drawable.xilanhuachaoxianren
+        recipe.name.contains("萝卜排骨汤") -> R.drawable.luobupaigutang
+        recipe.name.contains("牛奶燕麦粥") -> R.drawable.niunaiyanmaizhou
+        else -> R.drawable.xihongshichaojidan
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth().height(height).clickable { onClick() },
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = cardColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            with(sharedTransitionScope) {
+                Image(
+                    painter = painterResource(id = recipeImageRes),
+                    contentDescription = recipe.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .sharedElement(
+                            sharedContentState = rememberSharedContentState(key = "image-${recipe.name}"),
+                            animatedVisibilityScope = animatedVisibilityScope
+                        )
+                )
+            }
+
+            Box(
+                modifier = Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)),
+                        startY = 100f
+                    )
+                )
+            )
+
+            Surface(
+                color = badgeColor,
+                shape = RoundedCornerShape(bottomStart = 12.dp, topEnd = 20.dp),
+                modifier = Modifier.align(Alignment.TopEnd)
+            ) {
+                Text(
+                    text = badgeText,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
+            ) {
+                val emoji = when {
+                    recipe.name.contains("鸡蛋") || recipe.name.contains("蛋") -> "🥚"
+                    recipe.name.contains("肉") || recipe.name.contains("排骨") -> "🥩"
+                    recipe.name.contains("汤") || recipe.name.contains("羹") -> "🥣"
+                    recipe.name.contains("鱼") -> "🐟"
+                    recipe.name.contains("虾") -> "🦐"
+                    recipe.name.contains("菜") -> "🥬"
+                    else -> "🍽️"
+                }
+                Text(text = "$emoji ${recipe.name}", fontSize = 18.sp, fontWeight = FontWeight.Black, color = Color.White)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = recipe.requiredIngredients.joinToString(" · "),
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.8f),
+                    maxLines = 1
+                )
             }
         }
     }

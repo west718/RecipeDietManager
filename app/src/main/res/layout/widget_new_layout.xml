@@ -5,77 +5,121 @@
     android:orientation="vertical"
     android:background="@drawable/widget_bg"
     android:padding="16dp">
-    <!-- 注意：这里引用了 @drawable/widget_bg，我们下一步马上建它 -->
 
-    <!-- 顶部：标题 + 数量 -->
+    <!-- 顶部栏：标题 + 数量徽章 + 刷新按钮 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
+        <!-- 左侧：标题 -->
         <TextView
             android:id="@+id/widget_title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="🧊 我的冰箱"
-            android:textSize="18sp"
+            android:text="🧊 SmartFridge"
+            android:textSize="16sp"
             android:textStyle="bold"
-            android:textColor="#1E1E1E" />
+            android:textColor="#2C3E50" />
 
-        <TextView
-            android:id="@+id/widget_count"
+        <!-- 右侧：数量 + 刷新组合 -->
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="共 0 种"
-            android:textSize="12sp"
-            android:textColor="#4A90E2"
-            android:background="#D6E4F0"
-            android:paddingHorizontal="8dp"
-            android:paddingVertical="2dp" />
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <!-- 浅蓝色的小药丸徽章 -->
+            <TextView
+                android:id="@+id/widget_count"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="0 件食材"
+                android:textSize="11sp"
+                android:textColor="#1565C0"
+                android:background="#E3F2FD"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="4dp" />
+
+            <!-- 【新增】刷新按钮 -->
+            <TextView
+                android:id="@+id/widget_refresh_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="🔄"
+                android:textSize="16sp"
+                android:padding="4dp" />
+        </LinearLayout>
     </LinearLayout>
 
-    <!-- 刷新按钮放在单独一行，并靠右对齐，显得更整洁 -->
+    <!-- 分割线（用 TextView 代替 View） -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#F5F5F5"
+        android:layout_marginTop="12dp"
+        android:layout_marginBottom="12dp" />
+
+    <!-- 核心状态区 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="end"
-        android:layout_marginTop="4dp">
+        android:orientation="vertical"
+        android:layout_weight="1">
 
-        <TextView
-            android:id="@+id/widget_refresh"
-            android:layout_width="wrap_content"
+        <!-- 图标 + 状态大字 -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="🔄"
-            android:textSize="14sp"
-            android:padding="4dp" />
-    </LinearLayout>
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
 
-    <!-- 中间：预警信息 -->
-    <TextView
-        android:id="@+id/widget_content"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:text="加载中..."
-        android:textSize="13sp"
-        android:textColor="#666666"
-        android:lineSpacingExtra="6dp"
-        android:layout_marginTop="8dp" />
+            <TextView
+                android:id="@+id/widget_icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="✅"
+                android:textSize="20sp"
+                android:layout_marginEnd="8dp" />
+
+            <TextView
+                android:id="@+id/widget_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="全部新鲜"
+                android:textSize="18sp"
+                android:textStyle="bold"
+                android:textColor="#43A047" />
+        </LinearLayout>
+
+        <!-- 核心提醒：具体的食材名 -->
+        <TextView
+            android:id="@+id/widget_content"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="冰箱里的食材都很棒！"
+            android:textSize="13sp"
+            android:textColor="#666666"
+            android:lineSpacingExtra="4dp"
+            android:layout_marginTop="6dp"
+            android:maxLines="2"
+            android:ellipsize="end" />
+    </LinearLayout>
 
     <!-- 底部：推荐卡片 -->
     <TextView
         android:id="@+id/widget_recommend"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="🍳 推荐菜谱：加载中..."
+        android:text="🍳 推荐：西红柿炒鸡蛋"
         android:textSize="13sp"
         android:textColor="#E65100"
         android:textStyle="bold"
         android:background="#FFF3E0"
-        android:padding="8dp"
+        android:padding="10dp"
         android:layout_marginTop="8dp" />
 
 </LinearLayout>

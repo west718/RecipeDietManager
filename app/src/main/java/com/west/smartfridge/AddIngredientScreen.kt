@@ -1,6 +1,10 @@
 package com.west.smartfridge
 
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -13,6 +17,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,6 +29,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -47,12 +55,15 @@ fun AddIngredientScreen(
 
     var errorMessage by remember { mutableStateOf("") }
     var showDatePicker by remember { mutableStateOf(false) }
+    var isRecognizing by remember { mutableStateOf(false) }
 
     // 拍照 Launcher
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
-        if (bitmap != null) errorMessage = "📷 拍照成功！"
+        if (bitmap != null) {
+            errorMessage = "📷 拍照成功！"
+        }
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -61,10 +72,76 @@ fun AddIngredientScreen(
         if (isGranted) cameraLauncher.launch(null) else errorMessage = "需要相机权限"
     }
 
+    // 相册选择 Launcher（仅用于扫二维码）
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            errorMessage = "📸 正在解析二维码..."
+            isRecognizing = true
+
+            try {
+                val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
+                } else {
+                    MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+                }
+
+                scanQrCodeFromBitmap(bitmap) { resultText ->
+                    if (resultText.isNotEmpty()) {
+                        // =========================================================
+                        // 【核心优化】智能拆解二维码里的富文本内容
+                        // =========================================================
+                        val lines = resultText.split("\n")
+
+                        // 1. 默认把第一行填为名称
+                        if (lines.isNotEmpty()) {
+                            name = lines[0].trim()
+                        }
+
+                        // 2. 遍历每一行提取更多信息
+                        lines.forEach { line ->
+                            val text = line.trim()
+                            // 识别数量 (如 "5个")
+                            if (text.contains("个") || text.contains("数量")) {
+                                val num = text.filter { it.isDigit() }
+                                if (num.isNotEmpty()) quantity = num
+                            }
+                            // 识别分类
+                            if (text.contains("蔬菜")) category = "蔬菜"
+                            if (text.contains("水果")) category = "水果"
+                            if (text.contains("肉类")) category = "肉类"
+                            if (text.contains("饮品")) category = "饮品"
+                            if (text.contains("生鲜")) category = "生鲜"
+                            if (text.contains("零食")) category = "零食"
+
+                            // 识别保质期 (如 "保质期: 90天")
+                            if (text.contains("保质期") || text.contains("天")) {
+                                val num = text.filter { it.isDigit() }
+                                if (num.isNotEmpty()) shelfLifeDays = num
+                            }
+
+                            // 识别购买日期 (可选，如果二维码里有日期)
+                            // 如果你的草料二维码里有特定的日期格式，比如 "2026-11-30购买"
+                            // 可以在这里进一步解析并修改 purchaseDateLong
+                        }
+
+                        errorMessage = "✅ 扫码解析成功：$name"
+                    } else {
+                        errorMessage = "❌ 未识别到二维码/条形码"
+                    }
+                    isRecognizing = false
+                }
+            } catch (e: Exception) {
+                isRecognizing = false
+                errorMessage = "图片解析失败"
+            }
+        }
+    }
+
     val categories = listOf("蔬菜", "水果", "生鲜", "肉类", "饮品", "零食", "其他")
 
-    // 颜色定义
-    val bgColor = Color(0xFFFAF9F6) // 温暖的米色背景
+    val bgColor = Color(0xFFFAF9F6)
     val textDark = Color(0xFF2C3E50)
     val textGray = Color(0xFF8E9EAB)
     val themeBlue = Color(0xFF4A90E2)
@@ -110,12 +187,12 @@ fun AddIngredientScreen(
                 Text("选择录入方式", fontSize = 14.sp, color = textGray)
             }
 
-            // 顶部两个录入卡片
+            // 顶部录入卡片：三个按钮排排坐
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 拍照识别（浅粉紫）
+                // 1. 拍照识别
                 EntryOptionCard(
                     icon = Icons.Filled.PhotoCamera,
                     label = "拍照识别",
@@ -125,7 +202,17 @@ fun AddIngredientScreen(
                     onClick = { cameraPermissionLauncher.launch(android.Manifest.permission.CAMERA) }
                 )
 
-                // 手动输入（浅蓝）
+                // 2. 扫二维码
+                EntryOptionCard(
+                    icon = Icons.Filled.QrCodeScanner,
+                    label = "扫二维码",
+                    bgColor = Color(0xFFFFF3E0),
+                    iconColor = Color(0xFFF57C00),
+                    modifier = Modifier.weight(1f),
+                    onClick = { galleryLauncher.launch("image/*") }
+                )
+
+                // 3. 手动输入
                 EntryOptionCard(
                     icon = Icons.Filled.Edit,
                     label = "手动输入",
@@ -159,7 +246,7 @@ fun AddIngredientScreen(
                     )
                 }
 
-                // 数量（含加减号）
+                // 数量
                 InputCard(title = "数量", iconEmoji = "⚖️") {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
@@ -192,13 +279,12 @@ fun AddIngredientScreen(
                     }
                 }
 
-                // 食物分类（糖果色标签）
+                // 食物分类
                 Column {
                     Text("食物分类", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = textDark, modifier = Modifier.padding(bottom = 12.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         categories.forEach { cat ->
                             val isSelected = category == cat
-                            // 根据分类分配不同的马卡龙底色
                             val catColor = when (cat) {
                                 "蔬菜" -> Color(0xFFE8F5E9)
                                 "水果" -> Color(0xFFFFF3E0)
@@ -269,8 +355,18 @@ fun AddIngredientScreen(
                 }
             }
 
+            if (isRecognizing) {
+                CircularProgressIndicator(modifier = Modifier.padding(top = 16.dp), color = themeBlue, strokeWidth = 2.dp)
+            }
+
             if (errorMessage.isNotEmpty()) {
-                Text(text = errorMessage, color = if (errorMessage.contains("成功")) Color(0xFF43A047) else Color.Red, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp))
+                Text(
+                    text = errorMessage,
+                    color = if (errorMessage.contains("成功")) Color(0xFF43A047) else if (errorMessage.contains("正在")) themeBlue else Color.Red,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 16.dp, start = 24.dp, end = 24.dp)
+                )
             }
 
             Spacer(modifier = Modifier.height(30.dp))
@@ -317,6 +413,29 @@ fun AddIngredientScreen(
 }
 
 // =========================================================================
+// 专属的二维码/条形码识别逻辑（保持不变）
+// =========================================================================
+fun scanQrCodeFromBitmap(bitmap: Bitmap, onResult: (String) -> Unit) {
+    val image = InputImage.fromBitmap(bitmap, 0)
+    val scanner = BarcodeScanning.getClient()
+
+    scanner.process(image)
+        .addOnSuccessListener { barcodes ->
+            if (barcodes.isNotEmpty()) {
+                val rawValue = barcodes.first().rawValue
+                if (rawValue != null) {
+                    onResult(rawValue)
+                    return@addOnSuccessListener
+                }
+            }
+            onResult("")
+        }
+        .addOnFailureListener {
+            onResult("")
+        }
+}
+
+// =========================================================================
 // 辅助组件：顶部彩色录入卡片
 // =========================================================================
 @Composable
@@ -346,7 +465,7 @@ fun EntryOptionCard(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = label,
-                fontSize = 14.sp,
+                fontSize = 12.sp,
                 color = if (isSelected) Color(0xFF4A90E2) else iconColor,
                 fontWeight = FontWeight.Bold
             )

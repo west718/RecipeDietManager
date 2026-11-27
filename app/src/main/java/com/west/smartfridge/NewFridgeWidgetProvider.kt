@@ -26,7 +26,8 @@ class NewFridgeWidgetProvider : AppWidgetProvider() {
             )
             for (id in ids) {
                 val views = RemoteViews(context.packageName, R.layout.widget_new_layout)
-                views.setTextViewText(R.id.widget_refresh, "⏳")
+                // 点击刷新时，先显示加载中
+                views.setTextViewText(R.id.widget_status, "刷新中...")
                 appWidgetManager.updateAppWidget(id, views)
 
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
@@ -46,50 +47,65 @@ class NewFridgeWidgetProvider : AppWidgetProvider() {
                 val now = System.currentTimeMillis()
                 val threeDaysLater = now + 3 * 24 * 60 * 60 * 1000L
 
-                val expired = ingredients.filter { it.expirationDate < now }
-                val expiring = ingredients.filter { it.expirationDate in now..threeDaysLater }
+                val expired = ingredients.filter { it.expirationDate < now }.sortedBy { it.expirationDate }
+                val expiring = ingredients.filter { it.expirationDate in now..threeDaysLater }.sortedBy { it.expirationDate }
 
-                views.setTextViewText(R.id.widget_count, "共 ${ingredients.size} 种")
+                views.setTextViewText(R.id.widget_count, "${ingredients.size} 件")
 
-                val sb = StringBuilder()
-                if (expired.isNotEmpty()) {
-                    val names = expired.joinToString("、") { "${it.name}(过期${(now - it.expirationDate) / (24 * 60 * 60 * 1000L)}天)" }
-                    sb.append("🚨 已过期：$names\n")
-                    views.setTextColor(R.id.widget_content, Color.parseColor("#E53935"))
-                } else if (expiring.isNotEmpty()) {
-                    val names = expiring.joinToString("、") { "${it.name}(剩${(it.expirationDate - now) / (24 * 60 * 60 * 1000L)}天)" }
-                    sb.append("⚠️ 快过期：$names")
-                    views.setTextColor(R.id.widget_content, Color.parseColor("#F57C00"))
-                } else {
-                    sb.append("✅ 冰箱里的食材都很新鲜")
-                    views.setTextColor(R.id.widget_content, Color.parseColor("#43A047"))
+                when {
+                    expired.isNotEmpty() -> {
+                        views.setTextViewText(R.id.widget_icon, "🚨")
+                        views.setTextViewText(R.id.widget_status, "已过期")
+                        views.setTextColor(R.id.widget_status, Color.parseColor("#E53935"))
+
+                        val expiredNames = expired.take(2).joinToString("、") { it.name }
+                        val moreText = if (expired.size > 2) " 等 ${expired.size} 件食材" else ""
+                        views.setTextViewText(R.id.widget_content, "【$expiredNames】$moreText 已过期，请立即清理！")
+                    }
+                    expiring.isNotEmpty() -> {
+                        views.setTextViewText(R.id.widget_icon, "⚠️")
+                        views.setTextViewText(R.id.widget_status, "快过期")
+                        views.setTextColor(R.id.widget_status, Color.parseColor("#F57C00"))
+
+                        val expiringNames = expiring.take(2).joinToString("、") { it.name }
+                        val moreText = if (expiring.size > 2) " 等 ${expiring.size} 件食材" else ""
+                        views.setTextViewText(R.id.widget_content, "【$expiringNames】$moreText 即将到期，建议优先食用。")
+                    }
+                    else -> {
+                        views.setTextViewText(R.id.widget_icon, "✅")
+                        views.setTextViewText(R.id.widget_status, "全部新鲜")
+                        views.setTextColor(R.id.widget_status, Color.parseColor("#43A047"))
+                        views.setTextViewText(R.id.widget_content, "冰箱里的食材状态完美，继续保持！")
+                    }
                 }
-                views.setTextViewText(R.id.widget_content, sb.toString().trim())
 
                 val recommended = RecipeRecommender.recommendRecipes(ingredients)
                 val bestRecipe = recommended.firstOrNull()
                 if (bestRecipe != null) {
-                    views.setTextViewText(R.id.widget_recommend, "🍳 推荐：${bestRecipe.first.name}")
+                    views.setTextViewText(R.id.widget_recommend, "🍳 今日推荐：${bestRecipe.first.name}")
                 } else {
                     views.setTextViewText(R.id.widget_recommend, "🍳 冰箱没食材啦，去逛逛吧！")
                 }
 
-                views.setTextViewText(R.id.widget_refresh, "🔄")
             } catch (e: Exception) {
-                views.setTextViewText(R.id.widget_content, "⚠️ 加载失败")
+                views.setTextViewText(R.id.widget_status, "加载失败")
+                views.setTextViewText(R.id.widget_content, "请打开 App 重试")
             }
 
+            // --- 点击事件处理 ---
+            // 1. 点击内容跳转 App
             val mainIntent = Intent(context, MainActivity::class.java)
             val mainPendingIntent = PendingIntent.getActivity(context, 0, mainIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             views.setOnClickPendingIntent(R.id.widget_title, mainPendingIntent)
             views.setOnClickPendingIntent(R.id.widget_content, mainPendingIntent)
             views.setOnClickPendingIntent(R.id.widget_recommend, mainPendingIntent)
 
+            // 2. 【核心修改】点击右上角的 🔄 按钮，触发刷新
             val refreshIntent = Intent(context, NewFridgeWidgetProvider::class.java).apply {
                 action = "com.west.smartfridge.ACTION_WIDGET_REFRESH_NEW"
             }
             val refreshPendingIntent = PendingIntent.getBroadcast(context, 1, refreshIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            views.setOnClickPendingIntent(R.id.widget_refresh, refreshPendingIntent)
+            views.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPendingIntent)
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }
